@@ -1,0 +1,23 @@
+<dict>
+    <!-- Add these permissions -->
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>This app needs access to location when open.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>This app needs access to location when in the background.</string>
+    <key>NSLocationAlwaysUsageDescription</key>
+    <string>This app needs access to location when in the background.</string>
+
+    <!-- Camera permissions if you want to use real camera later -->
+    <key>NSCameraUsageDescription</key>
+    <string>This app needs camera access to capture photos.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>This app needs photo library access to save photos.</string>
+
+    <!-- Internet permission -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
+    ...
+</dict>
