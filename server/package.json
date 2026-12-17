@@ -1,0 +1,5 @@
+{
+  "name": "smart-tracker-api",
+  "private": true,
+  "scripts": { "start": "node server.js", "test": "node --test" }
+}
