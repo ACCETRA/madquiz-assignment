@@ -63,7 +63,7 @@ void main() {
       ChangeNotifierProvider.value(
         value: mockAppState,
         child: MaterialApp(
-          home: HistoryScreen(),
+          home: Scaffold(body: HistoryScreen()),
         ),
       ),
     );
