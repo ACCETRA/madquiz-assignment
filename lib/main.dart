@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -7,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
+import 'package:image_picker/image_picker.dart';
 
 // Activity Model
 class Activity {
@@ -37,11 +40,16 @@ class Activity {
     };
   }
 
+  /// Same capture, whether it came from the server or the local cache.
+  String get key => id ?? '${timestamp.toIso8601String()}|$imagePath';
+
+  bool get hasImage => imagePath.isNotEmpty || remoteImageUrl != null;
+
   static Activity fromJson(Map<String, dynamic> json) {
     return Activity(
       id: json['id'],
-      latitude: json['latitude'],
-      longitude: json['longitude'],
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
       imagePath: json['imagePath'] ?? '',
       timestamp: DateTime.parse(json['timestamp']),
       remoteImageUrl: json['remoteImageUrl'],
@@ -51,7 +59,10 @@ class Activity {
 
 // API Service
 class ApiService {
-  static const String baseUrl = 'http://localhost:3000/api';
+  // Override with --dart-define=API_URL=http://<host>:3000/api; the Android emulator reaches the host at 10.0.2.2.
+  static final String baseUrl = const String.fromEnvironment('API_URL').isNotEmpty
+      ? const String.fromEnvironment('API_URL')
+      : (!kIsWeb && Platform.isAndroid ? 'http://10.0.2.2:3000/api' : 'http://localhost:3000/api');
   final _client = http.Client();
 
   Future<List<Activity>> fetchActivities() async {
@@ -71,7 +82,8 @@ class ApiService {
     }
   }
 
-  Future<bool> postActivity(Activity activity) async {
+  /// Returns the stored activity (with its server id), or null when offline.
+  Future<Activity?> postActivity(Activity activity) async {
     try {
       final response = await _client.post(
         Uri.parse('$baseUrl/activities'),
@@ -79,9 +91,9 @@ class ApiService {
         body: json.encode(activity.toJson()),
       ).timeout(const Duration(seconds: 10));
 
-      return response.statusCode == 201;
+      return response.statusCode == 201 ? Activity.fromJson(json.decode(response.body)) : null;
     } catch (e) {
-      return false;
+      return null;
     }
   }
 
@@ -202,9 +214,12 @@ class AppState with ChangeNotifier {
   Future<void> loadActivities() async {
     _setLoading(true);
     try {
-      _activities.clear();
-      _activities.addAll(await _apiService.fetchActivities());
-      _activities.addAll(await _localStorageService.getRecentActivities());
+      final remote = await _apiService.fetchActivities();
+      final local = await _localStorageService.getRecentActivities();
+      final seen = <String>{};
+      _activities
+        ..clear()
+        ..addAll([...remote, ...local].where((a) => seen.add(a.key)));
     } catch (e) {
       debugPrint('Error loading activities: $e');
     }
@@ -214,9 +229,9 @@ class AppState with ChangeNotifier {
   Future<bool> addActivity(Activity activity) async {
     _setLoading(true);
     try {
-      await _apiService.postActivity(activity);
-      await _localStorageService.addActivity(activity);
-      _activities.insert(0, activity);
+      final saved = await _apiService.postActivity(activity) ?? activity;
+      await _localStorageService.addActivity(saved);
+      _activities.insert(0, saved);
       return true;
     } catch (e) {
       debugPrint('Error adding activity: $e');
@@ -485,10 +500,11 @@ class MapContent extends StatelessWidget {
           child: FloatingActionButton(
             onPressed: () async {
               final appState = context.read<AppState>();
+              final messenger = ScaffoldMessenger.of(context);
               final position = await appState.getCurrentLocation();
               if (position != null) {
                 // Note: In a real app, you would center the map here
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   SnackBar(
                     content: Text('Current location: ${position.latitude.toStringAsFixed(4)}, '
                         '${position.longitude.toStringAsFixed(4)}'),
@@ -524,7 +540,7 @@ class HistoryScreenState extends State<HistoryScreen> {
       firstDate: DateTime(2000),
       lastDate: DateTime.now(),
     );
-    if (picked != null && picked != _selectedDate) {
+    if (picked != null && picked != _selectedDate && context.mounted) {
       setState(() => _selectedDate = picked);
       context.read<AppState>().setSearchQuery(
           '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}');
@@ -601,6 +617,18 @@ class HistoryScreenState extends State<HistoryScreen> {
 }
 
 // Activity List Item
+/// Shows the local photo when it is on this device, else the remote URL.
+Widget activityImage(Activity activity,
+    {double? width, double? height, BoxFit? fit, ImageErrorWidgetBuilder? errorBuilder}) {
+  if (activity.imagePath.isNotEmpty && !kIsWeb && File(activity.imagePath).existsSync()) {
+    return Image.file(File(activity.imagePath), width: width, height: height, fit: fit, errorBuilder: errorBuilder);
+  }
+  if (activity.remoteImageUrl != null) {
+    return Image.network(activity.remoteImageUrl!, width: width, height: height, fit: fit, errorBuilder: errorBuilder);
+  }
+  return const Icon(Icons.image_not_supported);
+}
+
 class ActivityListItem extends StatelessWidget {
   final Activity activity;
 
@@ -629,7 +657,7 @@ class ActivityListItem extends StatelessWidget {
         ],
       ),
     ).then((confirmed) async {
-      if (confirmed == true) {
+      if (confirmed == true && context.mounted) {
         final success = await context.read<AppState>().deleteActivity(activity);
         if (context.mounted) {
           if (success) {
@@ -652,11 +680,11 @@ class ActivityListItem extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
       child: ListTile(
         contentPadding: const EdgeInsets.all(12),
-        leading: activity.remoteImageUrl != null
+        leading: activity.hasImage
             ? ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: Image.network(
-            activity.remoteImageUrl!,
+          child: activityImage(
+            activity,
             width: 50,
             height: 50,
             fit: BoxFit.cover,
@@ -695,15 +723,15 @@ class ActivityListItem extends StatelessWidget {
                 title: Text(_formatDateTime(activity.timestamp.toLocal())),
                 subtitle: const Text('Timestamp'),
               ),
-              if (activity.remoteImageUrl != null) ...[
+              if (activity.hasImage) ...[
                 const SizedBox(height: 16),
                 const Text('Image:', style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 Center(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.network(
-                      activity.remoteImageUrl!,
+                    child: activityImage(
+                      activity,
                       height: 200,
                       errorBuilder: (_, __, ___) => const Text('Failed to load image'),
                     ),
@@ -747,22 +775,21 @@ class _CameraScreenState extends State<CameraScreen> {
         throw Exception('Could not get location');
       }
 
-      // Simulate image capture
-      await Future.delayed(const Duration(milliseconds: 500));
-      final imageUrl = 'https://picsum.photos/300/200?${DateTime.now().millisecondsSinceEpoch}';
+      // shortcut: keeps image_picker's cache path, which the OS may clear; copy to app documents if photos must survive.
+      final photo = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, imageQuality: 85);
+      if (photo == null) return; // user cancelled
 
       final activity = Activity(
         latitude: position.latitude,
         longitude: position.longitude,
-        imagePath: 'simulated_capture',
+        imagePath: photo.path,
         timestamp: DateTime.now(),
-        remoteImageUrl: imageUrl,
       );
 
       final success = await appState.addActivity(activity);
 
       if (success && mounted) {
-        setState(() => _lastCapturedImage = imageUrl);
+        setState(() => _lastCapturedImage = photo.path);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Activity captured successfully!')),
         );
@@ -792,8 +819,8 @@ class _CameraScreenState extends State<CameraScreen> {
         children: [
           if (_lastCapturedImage != null)
             Positioned.fill(
-              child: Image.network(
-                _lastCapturedImage!,
+              child: Image.file(
+                File(_lastCapturedImage!),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Container(),
               ),
@@ -811,7 +838,7 @@ class _CameraScreenState extends State<CameraScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Camera simulation only - Shows random images',
+                  'Takes a photo and saves it with your current location',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: Colors.grey[600]),
                 ),

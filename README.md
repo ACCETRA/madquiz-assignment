@@ -1,16 +1,56 @@
-# new_smart_tracker
+# SmartTracker
 
-A new Flutter project.
+A Flutter app that records "activities": a photo taken with the camera, tagged
+with your GPS position and the time. Activities are shown on a map and in a
+searchable history, and are saved to a small REST API, with the five most
+recent also cached on the device.
 
-## Getting Started
+## Features
 
-This project is a starting point for a Flutter application.
+- **Map:** OpenStreetMap view (flutter_map) with your position and saved activities
+- **History:** activity list with search by date, a details dialog and delete
+- **Capture:** takes a photo and saves it with your current location
+- **Offline:** captures are cached locally when the API is unreachable
 
-A few resources to get you started if this is your first Flutter project:
+## Run it
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+Start the API, which is Node 18+ with no dependencies:
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+cd server
+npm start          # http://localhost:3000/api
+```
+
+Then run the app:
+
+```bash
+flutter pub get
+flutter run
+```
+
+The app reaches the API at `10.0.2.2:3000` on the Android emulator and at
+`localhost:3000` elsewhere. For a physical phone, pass your computer's LAN
+address:
+
+```bash
+flutter run --dart-define=API_URL=http://192.168.1.20:3000/api
+```
+
+Debug builds allow plain HTTP for this. A release build needs an HTTPS server.
+
+## API
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/api/activities` | All activities, newest first |
+| `POST` | `/api/activities` | Creates one from `latitude`, `longitude`, `timestamp` and an optional `imagePath`. Returns `201` with its `id` |
+| `DELETE` | `/api/activities/:id` | `200` if deleted, `404` if not found |
+
+Data is stored in `server/activities.json`.
+
+## Checks
+
+```bash
+flutter analyze && flutter test
+cd server && npm test
+```
